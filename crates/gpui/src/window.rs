@@ -6417,6 +6417,11 @@ impl Window {
                     self.long_press_capture = None;
                 }
             }
+            RecognizedTouchGesture::Pinch(pinch) => {
+                self.mouse_position = pinch.position;
+                cx.propagate_event = true;
+                self.dispatch_mouse_event(&pinch, cx);
+            }
         }
     }
 
@@ -10006,6 +10011,27 @@ mod tests {
     }
 
     #[gpui::test]
+    fn two_finger_touch_dispatches_pinch_events(cx: &mut TestAppContext) {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let window = cx.add_window({
+            let events = events.clone();
+            move |_, _| PinchListener { events }
+        });
+
+        dispatch_touch(window, cx, TouchId(1), TouchPhase::Started, 100.);
+        dispatch_touch(window, cx, TouchId(2), TouchPhase::Started, 200.);
+        dispatch_touch(window, cx, TouchId(2), TouchPhase::Moved, 250.);
+        dispatch_touch(window, cx, TouchId(2), TouchPhase::Ended, 250.);
+
+        let recorded = events.borrow();
+        assert_eq!(recorded.len(), 3);
+        assert_eq!(recorded[0], (TouchPhase::Started, 0.));
+        assert_eq!(recorded[1].0, TouchPhase::Moved);
+        assert!((recorded[1].1 - 0.5).abs() < 1e-4, "delta was {}", recorded[1].1);
+        assert_eq!(recorded[2], (TouchPhase::Ended, 0.));
+    }
+
+    #[gpui::test]
     fn back_gesture_is_claimed_by_the_innermost_listener(cx: &mut TestAppContext) {
         let claims = Rc::new(RefCell::new(Vec::new()));
         let window = cx.add_window({
@@ -10054,6 +10080,21 @@ mod tests {
                     .on_back_gesture(claim("outer"))
                     .child(div().w(px(50.)).h_full().on_back_gesture(claim("inner"))),
             )
+        }
+    }
+
+    struct PinchListener {
+        events: Rc<RefCell<Vec<(TouchPhase, f32)>>>,
+    }
+
+    impl Render for PinchListener {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let events = self.events.clone();
+            div()
+                .size_full()
+                .on_pinch(move |event, _window, _cx| {
+                    events.borrow_mut().push((event.phase, event.delta));
+                })
         }
     }
 
